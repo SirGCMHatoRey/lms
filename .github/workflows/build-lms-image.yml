@@ -1,9 +1,12 @@
 name: Build LMS image (frappe_docker, version-16)
 
-# Builds a production image with frappe + payments + lms and pushes it to
-# ghcr.io/<owner>/lms:16. Upstream build.yml passes APPS_JSON_BASE64 as a
-# build-arg, but frappe_docker now reads apps.json from a BuildKit secret,
-# so the upstream image ships with frappe only.
+# Builds a production image with frappe + payments + lms at the versions pinned
+# in deploy/versions.json and pushes it to ghcr.io/<owner>/lms:<tag>, where
+# <tag> = f<frappe>-p<payments>-l<lms> (e.g. f16.65.0-p16.0.2-l16.7.0).
+#
+# Upstream build.yml passes APPS_JSON_BASE64 as a build-arg, but frappe_docker
+# now reads apps.json from a BuildKit secret, so the upstream image ships with
+# frappe only. This workflow passes apps.json as a secret.
 
 on:
   workflow_dispatch:
@@ -16,19 +19,41 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout this repo (versions.json)
+        uses: actions/checkout@v4
+        with:
+          path: self
+          sparse-checkout: deploy
+
       - name: Checkout frappe_docker
         uses: actions/checkout@v4
         with:
           repository: frappe/frappe_docker
+          path: frappe_docker
 
-      - name: Write apps.json
+      - name: Read versions and compute tag
+        id: v
         run: |
-          cat > apps.json <<'EOF'
+          V=self/deploy/versions.json
+          FRAPPE=$(jq -r .frappe "$V")
+          PAYMENTS=$(jq -r .payments "$V")
+          LMS=$(jq -r .lms "$V")
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          TAG="f${FRAPPE#v}-p${PAYMENTS#v}-l${LMS#v}"
+          {
+            echo "frappe=$FRAPPE"
+            echo "payments=$PAYMENTS"
+            echo "lms=$LMS"
+            echo "image=ghcr.io/$OWNER/lms:$TAG"
+            echo "tag=$TAG"
+          } >> "$GITHUB_OUTPUT"
+          cat > frappe_docker/apps.json <<EOF
           [
-            {"url": "https://github.com/frappe/payments", "branch": "version-16"},
-            {"url": "https://github.com/frappe/lms", "branch": "version-16"}
+            {"url": "https://github.com/frappe/payments", "branch": "$PAYMENTS"},
+            {"url": "https://github.com/frappe/lms", "branch": "$LMS"}
           ]
           EOF
+          cat frappe_docker/apps.json
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -40,20 +65,33 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Lowercase owner
-        run: echo "OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
-
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: images/layered/Containerfile
+          context: frappe_docker
+          file: frappe_docker/images/layered/Containerfile
           push: true
-          tags: ghcr.io/${{ env.OWNER }}/lms:16
+          tags: ${{ steps.v.outputs.image }}
           build-args: |
-            FRAPPE_BRANCH=version-16
+            FRAPPE_BRANCH=${{ steps.v.outputs.frappe }}
           secret-files: |
-            apps_json=apps.json
+            apps_json=frappe_docker/apps.json
 
       - name: Verify apps in image
-        run: docker run --rm --entrypoint ls ghcr.io/${{ env.OWNER }}/lms:16 /home/frappe/frappe-bench/apps
+        run: |
+          APPS=$(docker run --rm --entrypoint ls "${{ steps.v.outputs.image }}" /home/frappe/frappe-bench/apps)
+          echo "$APPS"
+          for app in frappe payments lms; do
+            echo "$APPS" | grep -qx "$app" || { echo "::error::$app missing from image"; exit 1; }
+          done
+
+      - name: Summary
+        run: |
+          {
+            echo "### Image"
+            echo '`${{ steps.v.outputs.image }}`'
+            echo
+            echo "LMS_TAG=${{ steps.v.outputs.tag }}"
+            echo
+            echo "frappe_docker commit: $(git -C frappe_docker rev-parse --short HEAD)"
+          } >> "$GITHUB_STEP_SUMMARY"
