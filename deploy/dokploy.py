@@ -6,7 +6,7 @@ Config:
   deploy/dokploy.json  {"url": "https://dokploy.example.com", "composeId": "..."}
 
 Commands:
-  find                 list compose services (composeId, appName, name) to fill dokploy.json
+  find                 list compose services (composeId, project / environment / name) to fill dokploy.json
   current-tag          print LMS_TAG from the compose environment
   set-tag TAG          set LMS_TAG in the compose environment (other variables untouched)
   push-compose         upload deploy/docker-compose.yml as the compose file
@@ -62,20 +62,11 @@ def compose_id():
     return cid
 
 
-def walk(node):
-    if isinstance(node, dict):
-        if "composeId" in node and "appName" in node:
-            yield node
-        for v in node.values():
-            yield from walk(v)
-    elif isinstance(node, list):
-        for v in node:
-            yield from walk(v)
-
-
 def cmd_find():
-    for c in walk(call("GET", "project.all")):
-        print(f'{c["composeId"]}\t{c.get("appName")}\t{c.get("name")}')
+    for p in call("GET", "project.all"):
+        for e in p.get("environments", []):
+            for c in e.get("compose", []):
+                print(f'{c["composeId"]}\t{p["name"]} / {e["name"]} / {c["name"]}')
 
 
 def get_env():
