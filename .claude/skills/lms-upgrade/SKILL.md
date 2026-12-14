@@ -21,7 +21,7 @@ Files this skill drives:
 
 Run from the repo root on `develop`: `git pull --ff-only`, `gh auth status`, `python deploy/dokploy.py current-tag`.
 
-Done when the tree is clean and up to date, `gh` is logged in, and `current-tag` prints a tag. That tag is **PREV_TAG**: record it, rollback needs it.
+Done when the tree is clean and up to date, `gh` is logged in, and `current-tag` prints a tag. That tag is **PREV_TAG**: record it, rollback needs it. An empty output means the stack predates pinning and runs the mutable tag `16`: PREV_TAG is `16`.
 
 ### 2. Check upstream
 
@@ -33,7 +33,7 @@ for r in frappe payments lms; do
 done
 ```
 
-Done when you have a table of pinned versus latest for all three apps. If all three match, report "up to date" with the table and stop.
+Done when you have a table of pinned versus latest for all three apps. If all three match and PREV_TAG already equals the pin's tag (`f<frappe>-p<payments>-l<lms>`), report "up to date" with the table and stop. If they match but PREV_TAG differs, production is behind its own pin: skip step 3 and continue at step 4.
 
 ### 3. Pin
 
